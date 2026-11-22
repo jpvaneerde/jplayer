@@ -91,11 +91,28 @@ OnUnitActiveSec=3min
 [Install]
 WantedBy=timers.target
 UNIT
+  cat > /etc/systemd/system/jplay-net-check.service <<UNIT
+[Unit]
+Description=Can the Pi still reach its router? If not: Wi-Fi off and on, driver reload, restart
+[Service]
+Type=oneshot
+Environment=STATE_DIR=$STATE
+ExecStart=/bin/bash $REPO/deploy/net-check.sh
+UNIT
+  cat > /etc/systemd/system/jplay-net-check.timer <<UNIT
+[Unit]
+Description=Check the Pi's network every minute
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1min
+[Install]
+WantedBy=timers.target
+UNIT
   install -m 644 "$REPO/deploy/90-jplay-backlight.rules" /etc/udev/rules.d/90-jplay-backlight.rules
   sed "s#/var/lib/jplay#$STATE#g" "$REPO/deploy/99-jplay-touch.rules" > /etc/udev/rules.d/99-jplay-touch.rules
   udevadm control --reload 2>/dev/null || true
   systemctl daemon-reload
-  systemctl enable --now jplay-kiosk-restart.timer jplay-power-check.timer >/dev/null 2>&1 || true
+  systemctl enable --now jplay-kiosk-restart.timer jplay-power-check.timer jplay-net-check.timer >/dev/null 2>&1 || true
 }
 
 stability() {
@@ -111,6 +128,15 @@ RebootWatchdogSec=2min'
     printf '%s\n' "$wd" > /etc/systemd/system.conf.d/jplay-watchdog.conf
     systemctl daemon-reexec || true
     echo "Hardware watchdog: on"
+  fi
+
+  # Wi-Fi power saving makes the Pi's Wi-Fi chip drop out and hang; off is the fix (takes effect from the next start)
+  install -d /etc/NetworkManager/conf.d
+  local wp='[connection]
+wifi.powersave = 2'
+  if [[ "$(cat /etc/NetworkManager/conf.d/jplay-wifi-powersave.conf 2>/dev/null)" != "$wp" ]]; then
+    printf '%s\n' "$wp" > /etc/NetworkManager/conf.d/jplay-wifi-powersave.conf
+    echo "Wi-Fi power saving: off (from the next restart)"
   fi
 
   local jc='[Journal]

@@ -15,7 +15,9 @@ from pathlib import Path
 
 JAR = os.environ.get("PANAKO_JAR", "/opt/panako/panako.jar")
 # lmdbjava (Panako's database) needs these on Java 17 and newer
-JAVA = ["java", "--add-opens", "java.base/java.nio=ALL-UNNAMED", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED"]
+JAVA = ["java", "--add-opens", "java.base/java.nio=ALL-UNNAMED", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED",
+        # Java keeps "preferences" in the home folder, which is read-only in the pod: give it a folder it can write
+        "-Djava.util.prefs.userRoot=/tmp/java-prefs", "-Djava.util.prefs.systemRoot=/tmp/java-prefs"]
 
 
 # Looser than Panako's defaults: a microphone in a room, a record a little off speed. Tested on real music with
@@ -31,6 +33,26 @@ class PanakoError(Exception):
 
 class PanakoTimeout(PanakoError):
     pass
+
+
+# Lines Panako always prints that say nothing about a failure (its settings file and Java's preferences, which it
+# can't write in a read-only folder; it carries on with its defaults)
+_NOISE = ("config.properties", "java.util.prefs", "Couldn't flush user prefs", "checkLockFile0ErrorCode",
+          "Created user preferences directory")
+
+
+def _why(code: int, err: str) -> str:
+    """Why Panako stopped, in words: being killed (most often for using too much memory) says nothing on stderr."""
+    if code in (-9, 137):
+        return ("Panako was stopped (killed), most likely for using more memory than the pod may: "
+                "fewer PANAKO_PROCESSORS or a higher memory limit helps")
+    if code < 0:
+        return f"Panako was stopped by signal {-code}"
+    useful = [ln.strip() for ln in err.splitlines()
+              if ln.strip() and not any(n in ln for n in _NOISE) and ("Exception" in ln or "Error" in ln)]
+    if any("OutOfMemoryError" in ln for ln in useful):
+        return "Panako ran out of Java memory: a higher -Xmx in JAVA_OPTS (and memory limit) helps"
+    return f"Panako failed (exit code {code}): {' '.join(useful[-3:]) or err.strip()[-300:] or 'no message'}"
 
 
 def _kill(proc: subprocess.Popen) -> None:
@@ -90,8 +112,7 @@ class Panako:
             _kill(proc)                                  # Java and the ffmpeg it started
             raise PanakoTimeout(f"Panako took longer than {timeout:.0f} s") from e
         if proc.returncode != 0:
-            lines = [ln for ln in err.splitlines() if "Exception" in ln or "Error" in ln][-3:]
-            raise PanakoError(f"Panako failed: {' '.join(lines) or err[-300:]}")
+            raise PanakoError(_why(proc.returncode, err))
         return out
 
     def cached(self, sid: int) -> bool:

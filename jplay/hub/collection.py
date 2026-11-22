@@ -57,9 +57,12 @@ async def view(client: httpx.AsyncClient) -> dict:
     if not s["url"]:
         return out
     try:
-        r = await client.get(s["url"] + "/api/status", timeout=5)
+        r = await client.get(s["url"] + "/api/status", timeout=15)
         r.raise_for_status()
         out["status"] = r.json()
+    except httpx.TimeoutException:
+        out["error"] = ("It answers too slowly (more than 15 s): it's busy, most likely indexing with too little "
+                        "CPU or memory. The displays' searches will be slow too.")
     except Exception as e:
         out["error"] = f"Can't reach it: {type(e).__name__}: {e}"[:200]
     return out

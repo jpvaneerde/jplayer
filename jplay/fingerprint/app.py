@@ -123,8 +123,12 @@ def create_app(data_dir: str | None = None, music_dir: str | None = None, token:
 
     @app.get("/api/status")
     async def status():
-        return {"version": __version__, "music_dir": str(music), "music_found": music.is_dir(),
-                **lib.counts(), "index": lib.run, "recognize": stats}
+        # Off the main loop: the database and the music share are on NFS, and while indexing keeps them busy a
+        # slow answer from either would otherwise hold up every request, the displays' searches included
+        def look():
+            return {"music_found": music.is_dir(), **lib.counts()}
+        return {"version": __version__, "music_dir": str(music), **(await asyncio.to_thread(look)),
+                "index": lib.run, "recognize": stats}
 
     @app.post("/api/index")
     async def index_now(request: Request):

@@ -13,7 +13,10 @@ ARG PANAKO_URL=https://github.com/JorenSix/Panako/releases/download/joss/Panako-
 ARG PANAKO_SHA256=767cdd2cd0991658c4a25a0b8e887f9a2a38f69ae17781b02fe1652e1a7173d4
 RUN mkdir -p /opt/panako \
  && curl -fsSL -o /opt/panako/panako.jar "$PANAKO_URL" \
- && echo "$PANAKO_SHA256  /opt/panako/panako.jar" | sha256sum -c -
+ && echo "$PANAKO_SHA256  /opt/panako/panako.jar" | sha256sum -c - \
+ && (cd /opt/panako && java -Djava.util.prefs.userRoot=/tmp/java-prefs -jar panako.jar config >/dev/null 2>&1 || true) \
+ && test -s /opt/panako/config.properties
+# ^ Panako writes its settings file next to its jar the first time; in the pod that folder is read-only, so it's made here
 
 RUN pip install --no-cache-dir "fastapi>=0.110" "uvicorn>=0.29" "mutagen>=1.47"
 

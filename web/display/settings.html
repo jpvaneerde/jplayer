@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- On the Pi's own touch screen (the kiosk opens http://127.0.0.1:5000) there's nothing to point with: no mouse pointer -->
+    <script>if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) document.write('<style>*,*::before,*::after{cursor:none!important}</style>');</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">
