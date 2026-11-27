@@ -622,7 +622,16 @@ async def background_radio_listener():
                 try:
                     rec_start = time.time()
                     audio = await loop.run_in_executor(None, players.record_stream, url)
-                    song = parse_shazam(await shazam.recognize(audio, "radio"))
+                    # Your collection first (free, no limits, and a clean stream suits it), then Shazam, and AudD
+                    # while Shazam refuses. Not only when the station names no song: the station's text gives no
+                    # cover and no place in the song, and the lyrics need that place to follow the music.
+                    out = {}
+                    col = str(cfg.get("collection_url") or "").strip()
+                    if col:
+                        out = await collection_client.recognize(audio, col, str(cfg.get("collection_token") or ""))
+                    if not out.get("track"):
+                        out = await shazam.recognize(audio, "radio", audd_backup(cfg))
+                    song = parse_shazam(out)
                 except Exception as e:
                     radio.missed(pid, time.time(), f"listening failed: {type(e).__name__}: {e}")
                     continue

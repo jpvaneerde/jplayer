@@ -14,6 +14,7 @@ import re
 
 import subprocess
 import time
+import unicodedata
 from urllib.parse import urljoin
 
 import requests
@@ -163,8 +164,11 @@ def make_card(p: dict, status: dict | None, recognised: dict | None, online_info
         card.update(station=station, station_logo=cover, album="")
         artist = clean_artist(artist)
         # The song recognised from the stream wins, unless the stream named a new song since then.
+        # The same song as the station names counts too (heard before the station updated its text, say):
+        # it brings the cover and the place in the song, which the station's text doesn't.
         use_recognised = bool(recognised and recognised.get("station") == station
-                              and (not known or recognised.get("icy") == icy_signature(np)))
+                              and (not known or recognised.get("icy") == icy_signature(np)
+                                   or same_song(recognised, artist, title)))
         if known and not use_recognised:
             info = online_info(artist, title)
             card.update(title=title, artist=artist, album=info.get("album", ""), year=info.get("year", ""),
@@ -200,6 +204,20 @@ def make_card(p: dict, status: dict | None, recognised: dict | None, online_info
         card["detail"] = "DAC is off"
     card["song_known"] = known
     return card
+
+
+def _plain(s: str) -> str:
+    s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"\(.*?\)|\[.*?\]", " ", s)
+    s = re.sub(r"\s+-\s+.*$", "", s)
+    return re.sub(r"[^a-z0-9]+", "", s)
+
+
+def same_song(recognised: dict, artist: str, title: str) -> bool:
+    """Is the recognised song the one the station names? ('Fontaines D.C.' = 'Fontaines DC', 'Japan (Edit)' = 'Japan')"""
+    t, rt = _plain(title), _plain(recognised.get("title"))
+    a, ra = _plain(artist), _plain(recognised.get("artist"))
+    return bool(t and rt and a and ra and (t == rt or t in rt or rt in t) and (a in ra or ra in a))
 
 
 def _real_art(info: dict) -> str:
