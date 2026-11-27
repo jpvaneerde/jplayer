@@ -1477,7 +1477,9 @@ def lyrics_track(cfg, card, now):
         elif card.get("position") is not None:
             pos = card["position"] + ((now - card.get("polled_at", now)) if card.get("playing") else 0)
         song = {"artist": card.get("artist", ""), "title": card["title"], "album": card.get("album", ""),
-                "duration": card.get("duration") or card.get("song_duration"), "playing": bool(card.get("playing"))}
+                # On the radio the player's "duration" is how long the stream has been on, not the song's length
+                "duration": card.get("song_duration") if card["source"] == "radio"
+                else card.get("duration") or card.get("song_duration"), "playing": bool(card.get("playing"))}
     else:
         a = latest_ambient_state
         if not a.get("identified"):

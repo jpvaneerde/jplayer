@@ -17,7 +17,7 @@ HEADERS = {"User-Agent": "JPlay (https://github.com/jpvaneerde/jplayer)"}
 DURATION_SLACK = 4                 # seconds: same recording if the lengths differ by at most this
 NOT_FOUND = {"found": False, "instrumental": False, "synced": None, "plain": None, "offset": 0}
 # Raised whenever the matching gets better: songs not found with an older version are looked up again.
-MATCHER_VERSION = 6
+MATCHER_VERSION = 7
 
 
 def title_variants(title: str) -> list[str]:
@@ -239,6 +239,12 @@ def fetch(artist: str, title: str, album: str = "", duration: float | None = Non
                 break
     if best:
         return _answer(best)
+    if duration and not problems:
+        # Nothing of about this length. The length a player reports isn't always the song's (a radio stream gives
+        # how long it has been playing), so once more without it: better a near version than no lyrics at all.
+        again = fetch(artist, title, album, None, session)
+        if again["found"]:
+            return again
     if problems:
         raise Unavailable("; ".join(problems[:3]))
     return {**NOT_FOUND, "instrumental": instrumental}
