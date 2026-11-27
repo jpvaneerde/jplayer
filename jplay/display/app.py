@@ -641,6 +641,8 @@ async def background_radio_listener():
                     song["album"] = song["album"] or info["album"]
                     song["genre"] = song["genre"] or info["genre"]
                     song["duration"] = info.get("duration")
+                    song["cover"] = await checked_cover(song.get("cover"), info.get("art")) \
+                        if song.get("cover") else players._real_art(info)
                     song["rec_start"] = rec_start        # with song["offset"]: where in the song we are (lyrics)
                     radio.heard(pid, station, song, time.time(), icy)   # the next poll (2 s) shows it
                 else:
@@ -690,6 +692,20 @@ mic_song_until = [0.0]     # the song recognised last should still be playing un
 mic_prev: dict = {}        # the clip before this one (joined with it for your collection)
 collection_client = collection.Collection()   # your own music (the fingerprint service), when set up in Settings
 audd_client = audd.AudD()  # the optional backup while Shazam refuses (a token in Settings)
+
+async def checked_cover(url, fallback):
+    """A cover from your collection (http://) is only there when the song's file or folder has one, and the
+    service may be too busy to answer: try it once (kept, so the page gets it from here at once), else the
+    fallback (iTunes), else nothing (then the page shows the station logo or the default)."""
+    url = url or ""
+    fallback = fallback if str(fallback or "").startswith("http") else ""
+    if not url.startswith("http://"):
+        return url or fallback
+    try:
+        await imgproxy.fetch(url)
+        return url
+    except Exception:
+        return fallback
 
 def audd_backup(cfg):
     """The backup for the microphone while Shazam refuses, when there is an AudD token."""
@@ -806,6 +822,7 @@ async def background_mic_listener():
                         track.get("subtitle", ""), track.get("title", "")
                     )
                     year = year or info["year"]
+                    cover = await checked_cover(cover, info.get("art"))
                     latest_ambient_state = {
                         "identified": True,
                         "name": MIC_SOURCE_NAME,
