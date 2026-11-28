@@ -99,6 +99,11 @@ class PlexPlayBody(BaseModel):
     shuffle: bool = False
 
 
+class PlexKeysBody(BaseModel):
+    keys: list[str] = Field(min_length=1, max_length=1000)
+    index: int = 0
+
+
 class PlexConnectionBody(BaseModel):
     url: str = ""
     token: str | None = None        # None: keep the saved token
@@ -305,6 +310,18 @@ def api_router() -> APIRouter:
     async def plex_play(request: Request, body: PlexPlayBody) -> dict[str, Any]:
         await src(request, "plex").play_item(body.key, body.index, body.shuffle)
         return {"ok": True}
+
+    @r.post("/plex/play-keys")
+    async def plex_play_keys(request: Request, body: PlexKeysBody) -> dict[str, Any]:
+        """Play a list of Plex tracks by key (a queue, mix or radio from another app such as Roam)."""
+        await src(request, "plex").play_keys(body.keys, body.index)
+        return {"ok": True}
+
+    @r.post("/plex/queue/append")
+    async def plex_queue_append(request: Request, body: PlexKeysBody) -> dict[str, Any]:
+        """Add Plex tracks to the end of the queue (starts playing them when nothing from Plex plays)."""
+        length = await src(request, "plex").append_keys(body.keys)
+        return {"ok": True, "length": length}
 
     @r.get("/plex/queue")
     async def plex_queue(request: Request) -> dict[str, Any]:

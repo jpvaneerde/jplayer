@@ -104,6 +104,22 @@ async def test_play_album_next_and_scrobble(plex):
     await wait_for(lambda: "1013" in app.state.scrobbles)
 
 
+async def test_play_keys_and_append(plex):
+    """A list of tracks from anywhere in the library (Roam's queue, mix or radio), then more added to it."""
+    source, _ = plex
+    await source.play_keys(["1013", "999999", "1011"], index=1)  # an unknown key is left out
+    await wait_for(lambda: source.np.state == PlayState.PLAYING)
+    assert [t["key"] for t in source.queue] == ["1013", "1011"]
+    assert source.np.title == "So What" and source.np.queue_index == 1 and source.np.extra["key"] == "1011"
+    length = await source.append_keys(["1012"])
+    assert length == 3 and source.queue_view()["items"][-1]["key"] == "1012"
+    await source.next()
+    await wait_for(lambda: source.np.extra.get("key") == "1012")
+    assert source.np.queue_length == 3
+    with pytest.raises(SourceError):
+        await source.play_keys(["999999"])
+
+
 async def test_connecting_from_the_web_page(fake_plex, tmp_path: Path):
     """Plex → Connect: a wrong address is refused and nothing is saved; a working one is saved and kept."""
     url, _ = fake_plex

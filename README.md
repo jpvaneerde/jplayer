@@ -86,6 +86,9 @@ over:
 - **Radio:** favourites, station search through [Radio Browser](https://www.radio-browser.info), song titles from
   the stream, automatic reconnect.
 - **Plex:** browse your library and play the original files (FLAC stays FLAC); tracks are marked as played.
+  Other apps can hand over a list of tracks: `POST /api/v1/plex/play-keys` and `POST /api/v1/plex/queue/append`
+  (`{"keys": ["53291", …], "index": 0}`, Plex rating keys). [Roam](https://github.com/jpvaneerde/roam) uses these to
+  play its queues, mixes and radio on a player.
 - **CD:** a disc is read into RAM with cd-paranoia as soon as it goes in; playback starts after a second or two,
   then the drive rests. Album and track names from MusicBrainz.
 - **Spotify Connect** through librespot, and **Bluetooth** (A2DP speaker) through BlueALSA.

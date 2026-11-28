@@ -137,8 +137,14 @@ def create_app(audio_dir: Path) -> FastAPI:
             return page(req, [album_xml(i) for i in ids])
         return container([])
 
-    @app.get("/library/metadata/{rid}")
-    async def metadata(rid: int):
+    @app.get("/library/metadata/{rids}")
+    async def metadata(rids: str):
+        if "," in rids:  # several at once, like real Plex: /library/metadata/1,2,3
+            ids = [int(x) for x in rids.split(",") if x.isdigit()]
+            return container([track_xml(i) for i in ids if i in TRACKS])
+        if not rids.isdigit():
+            return Response(status_code=404)
+        rid = int(rids)
         if rid in ARTISTS:
             return container([artist_xml(rid)])
         if rid in ALBUMS:

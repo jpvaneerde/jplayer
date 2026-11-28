@@ -91,6 +91,26 @@ def _artist_albums(srv: Any, artist: Any) -> list[Any]:
     return sorted(first, key=lambda a: (a.year or 9999, (a.title or "").lower()))
 
 
+def _entry(srv, t) -> dict[str, Any] | None:
+    """One queue entry for a plexapi track (None when it has no file)."""
+    if not t.media or not t.media[0].parts:
+        return None
+    part = t.media[0].parts[0]
+    media = t.media[0]
+    return {
+        "key": str(t.ratingKey),
+        "title": t.title or "",
+        "artist": t.originalTitle or t.grandparentTitle or "",
+        "album": t.parentTitle or "",
+        "duration": (t.duration or 0) / 1000 or None,
+        "thumb": t.parentThumb or t.thumb or "",
+        "url": srv.url(part.key, includeToken=True),
+        "codec": media.audioCodec or "",
+        "bitrate": media.bitrate or 0,
+        "track_number": t.index,
+    }
+
+
 class PlexSource(EngineSource):
     id = "plex"
     name = "Plex"
@@ -431,27 +451,7 @@ class PlexSource(EngineSource):
                 tracks = [obj]
             else:
                 raise SourceError(f"Cannot play a {kind}")
-            queue = []
-            for t in tracks:
-                if not t.media or not t.media[0].parts:
-                    continue
-                part = t.media[0].parts[0]
-                media = t.media[0]
-                queue.append(
-                    {
-                        "key": str(t.ratingKey),
-                        "title": t.title or "",
-                        "artist": t.originalTitle or t.grandparentTitle or "",
-                        "album": t.parentTitle or "",
-                        "duration": (t.duration or 0) / 1000 or None,
-                        "thumb": t.parentThumb or t.thumb or "",
-                        "url": srv.url(part.key, includeToken=True),
-                        "codec": media.audioCodec or "",
-                        "bitrate": media.bitrate or 0,
-                        "track_number": t.index,
-                    }
-                )
-            return queue
+            return [e for e in (_entry(srv, t) for t in tracks) if e]
 
         queue = await self._run(fn)
         if not queue:
@@ -463,6 +463,42 @@ class PlexSource(EngineSource):
             queue.insert(0, first)
             index = 0
         await self.play_queue(queue, index)
+
+    async def _tracks_by_key(self, keys: list[str]) -> list[dict[str, Any]]:
+        """Queue entries for these track keys, in this order (other kinds and unknown keys are left out)."""
+        keys = [str(k) for k in keys if str(k).isdigit()]
+
+        def fn(srv):
+            found: dict[str, Any] = {}
+            # Plex answers many at once: /library/metadata/1,2,3
+            for i in range(0, len(keys), 100):
+                chunk = keys[i:i + 100]
+                for t in srv.fetchItems(f"/library/metadata/{','.join(chunk)}"):
+                    if getattr(t, "type", "") == "track":
+                        found[str(t.ratingKey)] = t
+            return [e for e in (_entry(srv, found[k]) for k in keys if k in found) if e]
+
+        return await self._run(fn)
+
+    async def play_keys(self, keys: list[str], index: int = 0) -> None:
+        """Play a list of tracks (e.g. a queue, mix or radio from Roam), starting at `index`."""
+        queue = await self._tracks_by_key(keys)
+        if not queue:
+            raise SourceError("None of those tracks are in Plex")
+        await self.play_queue(queue, max(0, min(int(index), len(queue) - 1)))
+
+    async def append_keys(self, keys: list[str]) -> int:
+        """Add tracks to the end of the queue; returns the new queue length."""
+        if not self.queue or not self.owns_engine:
+            await self.play_keys(keys)
+            return len(self.queue)
+        more = await self._tracks_by_key(keys)
+        for t in more:
+            await self.engine.command("loadfile", t["url"], "append")
+        self.queue.extend(more)
+        if self.queue_index is not None:
+            self._show(self.queue_index)  # the queue length on the page
+        return len(self.queue)
 
     async def play_queue(self, queue: list[dict[str, Any]], index: int) -> None:
         await self.claim()
