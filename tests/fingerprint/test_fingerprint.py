@@ -203,6 +203,62 @@ def test_a_hanging_batch_is_tried_file_by_file(tmp_path, monkeypatch):
     assert "3.flac" in lib.run["error"]
 
 
+def test_indexing_steps_aside_for_a_search_and_does_the_cached_songs_first(tmp_path, monkeypatch):
+    """A running search holds the indexer back between batches; songs whose prints are cached go in first, in big
+    batches, the ones that must be decoded after them in small ones."""
+    from jplay.fingerprint import library
+    music = tmp_path / "music"
+    music.mkdir()
+    for n in range(1, 8):
+        (music / f"{n}.flac").write_bytes(b"x" * 100)
+    p = pk.Panako(tmp_path / "data", index_dir=tmp_path / "index")
+    lib = library.Library(tmp_path / "data", music, p)
+    monkeypatch.setattr(library, "read_tags", lambda path: {"title": path, "artist": "", "album": "", "albumartist": "",
+                                                           "year": "", "track": "", "duration": None})
+    monkeypatch.setattr(library, "BATCH", 2)
+    monkeypatch.setattr(library, "CACHED_BATCH", 3)
+    monkeypatch.setattr(p, "cached", lambda sid: sid in (2, 4, 5, 6))      # ids are given in file order: 1..7
+    waits = iter([True, True, False])          # the first batch waits twice for a search to end
+    monkeypatch.setattr(lib, "busy", lambda: next(waits, False))
+    monkeypatch.setattr(library.time, "sleep", lambda s: None)
+    calls = []
+
+    def store(paths, timeout=1800):
+        calls.append([int(Path(x).stem) for x in paths])
+        return {int(Path(x).stem) for x in paths}
+    monkeypatch.setattr(p, "store", store)
+    stats = lib.index()
+    assert calls == [[2, 4, 5], [6], [1, 3], [7]]
+    assert stats["fingerprinted"] == 7 and lib.run["paused"] is False and lib.run["progress_at"] is not None
+    assert lib.run["done"] == 7
+
+
+def test_a_running_search_is_known_to_the_indexer(tmp_path, monkeypatch):
+    (tmp_path / "music").mkdir()
+    c = TestClient(fp_app.create_app(str(tmp_path / "data"), str(tmp_path / "music"), token="", schedule=False))
+    lib = c.app.state.library
+    sid = lib.x("INSERT INTO songs (path, title, artist, album, indexed) VALUES ('a.flac', 'Song', 'Artist', 'Album', 1)")
+    seen = []
+
+    def query(clip, timeout=60):
+        seen.append(lib.busy())
+        return [pk.Match(id=sid, score=30, query_start=1.0, match_start=41.0, time_factor=1.0, seconds_with_match=0.8)]
+    monkeypatch.setattr(lib.panako, "query", query)
+    assert lib.busy() is False
+    assert c.post("/api/recognize", content=b"RIFF" + b"\0" * 2000).json()["found"]
+    assert seen == [True] and lib.busy() is False
+
+
+def test_fingerprinting_runs_at_a_lower_priority(tmp_path, monkeypatch):
+    marker = tmp_path / "nice.txt"
+    monkeypatch.setattr(pk, "JAVA", ["sh", "-c", f'cat /proc/self/stat | cut -d" " -f19 > {marker}', "--"])
+    p = pk.Panako(tmp_path / "data", index_dir=tmp_path / "index")
+    p._run(["store", "x"], timeout=10)
+    assert int(marker.read_text()) == 10                     # searches stay at 0
+    p._run(["query", "x"], timeout=10)
+    assert int(marker.read_text()) == 0
+
+
 def test_a_time_limit_stops_panako_and_its_ffmpeg(tmp_path, monkeypatch):
     """Over the time limit, Java and every process it started (ffmpeg) are stopped."""
     marker = tmp_path / "child.pid"

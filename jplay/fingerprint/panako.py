@@ -92,6 +92,8 @@ class Panako:
         self.index_dir = Path(index_dir) if index_dir else self.data_dir
         self.processors = max(1, processors)
         self.java_opts = java_opts if java_opts is not None else os.environ.get("JAVA_OPTS", "").split()
+        # Fingerprinting runs at a lower priority than searches, so while it works a search still gets the CPU
+        self.store_nice = int(os.environ.get("STORE_NICE", "10"))
 
     def _config(self) -> list[str]:
         return ["STRATEGY=PANAKO", f"PANAKO_LMDB_FOLDER={self.index_dir / 'panako_db'}",
@@ -101,9 +103,11 @@ class Panako:
     def _run(self, args: list[str], timeout: float) -> str:
         cmd = JAVA + self.java_opts + ["-jar", JAR] + args + self._config()
         self.index_dir.mkdir(parents=True, exist_ok=True)
+        nice = self.store_nice if args and args[0] == "store" else 0
         try:
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    text=True, cwd=self.index_dir, start_new_session=True)
+                                    text=True, cwd=self.index_dir, start_new_session=True,
+                                    preexec_fn=(lambda: os.nice(nice)) if nice > 0 else None)
         except FileNotFoundError as e:
             raise PanakoError("Java isn't installed") from e
         try:

@@ -69,9 +69,31 @@ def test_not_in_the_collection_and_errors():
     c, seen = collection.Collection(), []
     assert ask(c, {"found": False}, seen) == {"matches": []}
     assert ask(c, {"detail": "Wrong or missing token"}, seen, status=401) == {}
-    assert "token is wrong" in c.view()["last_error"] and c.view()["waiting_seconds"] > 50
+    assert "token is wrong" in c.view()["last_error"] and 10 < c.view()["waiting_seconds"] <= collection.PAUSE_AFTER_ERROR
+    assert c.view()["last_result"] == "error"
     assert ask(c, FOUND, seen) == {} and len(seen) == 2                  # waiting after the error: not asked
     assert asyncio.run(collection.Collection().recognize(wav(8), "")) == {}   # not set up
+
+
+def test_the_status_tells_no_match_from_no_answer():
+    c, seen = collection.Collection(), []
+    ask(c, {"found": False}, seen)
+    assert c.view()["last_result"] == "no match" and c.view()["last_error"] == ""
+    c.paused_until = 0
+    ask(c, FOUND, seen)
+    assert c.view()["last_result"] == "found"
+
+    def slow(req):
+        raise httpx.ReadTimeout("", request=req)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(slow)) as h:
+            return await c.recognize(wav(8), "http://fp", "", h)
+    c.paused_until = 0
+    assert asyncio.run(go()) == {}
+    v = c.view()
+    assert v["last_result"] == "error" and "busy" in v["last_error"] and str(collection.QUERY_TIMEOUT) in v["last_error"]
+    assert 10 < v["waiting_seconds"] <= collection.PAUSE_AFTER_ERROR
 
 
 def test_settings_keep_the_token_on_the_pi(tmp_path, monkeypatch):

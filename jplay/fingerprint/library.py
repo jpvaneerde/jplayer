@@ -23,7 +23,10 @@ log = logging.getLogger(__name__)
 # Which files are fingerprinted: FLAC only (your lossless collection; MP3s and the like are left alone).
 # AUDIO_TYPES (environment) can widen it, e.g. "flac,mp3"
 AUDIO = {"." + t.strip().lstrip(".").lower() for t in os.environ.get("AUDIO_TYPES", "flac").split(",") if t.strip()}
-BATCH = 25             # files per Panako run
+BATCH = int(os.environ.get("INDEX_BATCH", "10"))    # files per Panako run when they have to be decoded (slow):
+                                                     # small, so a search never waits long for the indexer to step aside
+CACHED_BATCH = 50      # ... and when their prints are in the cache already (fast: starting Java is most of the work)
+SEARCH_WAIT = 180      # seconds the indexer waits for a running search to end before it carries on anyway
 BATCH_TIMEOUT = 900    # seconds for a batch; over that, the files are tried one by one
 FILE_TIMEOUT = 600     # seconds for one file (a damaged one can make Panako wait forever)
 MAX_TRIES = 3          # a file Panako can't read is left after this many tries
@@ -89,7 +92,9 @@ class Library:
         self._db.executescript(SCHEMA)
         self._lock = threading.Lock()          # one index run at a time
         self._dblock = threading.RLock()
+        self.busy: Callable[[], bool] = lambda: False      # set by the app: is a search running? (indexing waits)
         self.run: dict[str, Any] = {"running": False, "phase": "", "done": 0, "todo": 0, "started_at": None,
+                                    "progress_at": None, "paused": False,   # progress_at: when a batch last finished
                                     "finished_at": self.meta("last_run_finished"), "error": "",
                                     "last": self._meta_json("last_run")}
 
@@ -166,6 +171,15 @@ class Library:
         return {k: r[k] or 0 for k in r.keys()}
 
     # ---------------------------------------------------------------- indexing
+    def _step_aside(self) -> None:
+        """While a search runs, wait: the displays' searches come before indexing (up to SEARCH_WAIT seconds)."""
+        waited = 0
+        while waited < SEARCH_WAIT and self.busy():
+            self.run["paused"] = True
+            time.sleep(0.5)
+            waited += 0.5
+        self.run["paused"] = False
+
     def scan(self) -> dict[str, tuple[int, float]]:
         found: dict[str, tuple[int, float]] = {}
         if not self.music_dir.is_dir():
@@ -248,9 +262,17 @@ class Library:
             # Fingerprint what Panako doesn't have yet
             pending = [dict(r) for r in self.q("SELECT id, path FROM songs WHERE gone = 0 AND indexed = 0 AND tries < ?"
                                                " ORDER BY id", MAX_TRIES)]
-            self.run.update(phase="fingerprinting", todo=len(pending))
-            for i in range(0, len(pending), BATCH):
-                batch = pending[i:i + BATCH]
+            self.run.update(phase="fingerprinting", todo=len(pending), progress_at=time.time())
+            # Songs whose prints are in the cache go in first and in big batches (quick: nothing is decoded), so after
+            # a new database the collection is searchable again soon; the rest is decoded in small batches
+            ready = {r["id"] for r in pending if self.panako.cached(r["id"])}
+            cached = [r for r in pending if r["id"] in ready]
+            fresh = [r for r in pending if r["id"] not in ready]
+            batches = ([cached[i:i + CACHED_BATCH] for i in range(0, len(cached), CACHED_BATCH)] +
+                       [fresh[i:i + BATCH] for i in range(0, len(fresh), BATCH)])
+            finished = 0
+            for n, batch in enumerate(batches):
+                self._step_aside()
                 link = {r["id"]: str(self.links / f"{r['id']}{Path(r['path']).suffix.lower()}") for r in batch}
                 try:
                     done = self.panako.store(list(link.values()), timeout=BATCH_TIMEOUT)
@@ -275,7 +297,10 @@ class Library:
                     else:
                         self.x("UPDATE songs SET tries = tries + 1 WHERE id = ?", r["id"])
                         stats["failed"] += 1
-                self.run["done"] = min(len(pending), i + len(batch))
+                finished += len(batch)
+                self.run.update(done=finished, progress_at=time.time())
+                if n % 20 == 19:
+                    log.info("Index: %d of %d songs", finished, len(pending))
                 if progress:
                     progress()
             return stats
@@ -285,7 +310,7 @@ class Library:
         finally:
             import json
             fin = time.time()
-            self.run.update(running=False, phase="", finished_at=fin, last={**stats, "seconds": round(fin - now)
+            self.run.update(running=False, phase="", paused=False, finished_at=fin, last={**stats, "seconds": round(fin - now)
                                                                              if "now" in locals() else 0})
             self.set_meta("last_run_finished", fin)
             self.set_meta("last_run", json.dumps(self.run["last"]))

@@ -1,7 +1,8 @@
 """The fingerprint service's API (see __init__.py). Settings come from the environment:
 
   DATA_DIR=/data          what must last: Panako's cache of prints and the library (NFS is fine)
-  INDEX_DIR=/index        Panako's database (LMDB): a local disk, not NFS; rebuilt from the cache when it's gone
+  INDEX_DIR=/index        Panako's database (LMDB): a local disk, never NFS (it hangs there); rebuilt from the cache
+                          when it's gone
   MUSIC_DIR=/music        your music, read-only
   API_TOKEN=...           asked as "Authorization: Bearer ..." for recognize/index/rebuild (none: open)
   INDEX_TIME=02:30        the nightly look for new files (local time, TZ)
@@ -78,6 +79,8 @@ def create_app(data_dir: str | None = None, music_dir: str | None = None, token:
     restoring = lib.restore()
     queries = asyncio.Semaphore(int(os.environ.get("PARALLEL_QUERIES", "2")))
     stats = {"asked": 0, "found": 0, "last_ms": None, "last_error": ""}
+    searching = {"n": 0}
+    lib.busy = lambda: searching["n"] > 0       # indexing steps aside for searches (between its batches)
 
     async def run_index() -> None:
         try:
@@ -173,17 +176,21 @@ def create_app(data_dir: str | None = None, music_dir: str | None = None, token:
         with tempfile.NamedTemporaryFile(suffix=".wav", dir=os.environ.get("TMPDIR")) as f:
             f.write(body)
             f.flush()
-            async with queries:
-                # Panako's search isn't fully repeatable (how it reads the decoded audio can shift its blocks a
-                # little, so the same clip scores e.g. 29 one time and 42 the next): when it finds nothing, look again.
-                for _ in range(attempts):
-                    try:
-                        hit = best(await asyncio.to_thread(panako.query, f.name))
-                    except PanakoError as e:
-                        stats["last_error"] = str(e)
-                        raise HTTPException(503, str(e))
-                    if hit:
-                        break
+            searching["n"] += 1
+            try:
+                async with queries:
+                    # Panako's search isn't fully repeatable (how it reads the decoded audio can shift its blocks a
+                    # little, so the same clip scores e.g. 29 one time and 42 the next): when it finds nothing, look again.
+                    for _ in range(attempts):
+                        try:
+                            hit = best(await asyncio.to_thread(panako.query, f.name))
+                        except PanakoError as e:
+                            stats["last_error"] = str(e)
+                            raise HTTPException(503, str(e))
+                        if hit:
+                            break
+            finally:
+                searching["n"] -= 1
         stats["last_ms"] = round((time.monotonic() - started) * 1000)
         if not hit:
             return {"found": False, "elapsed_ms": stats["last_ms"]}
