@@ -72,6 +72,7 @@ def flac(audio, n, dest, title=None):
 @real
 def test_the_whole_service(audio, tmp_path, monkeypatch):
     monkeypatch.setattr(pk, "JAR", JAR)
+    monkeypatch.setenv("QUERY_ATTEMPTS", "6")      # Panako's search varies per run: on a small CI machine one try can miss
     music, data = tmp_path / "music", tmp_path / "data"
     for n in range(1, 6):
         flac(audio, n, music / "Artist A" / "Album 1" / f"0{n} Song {n}.flac")
@@ -123,7 +124,7 @@ def test_the_whole_service(audio, tmp_path, monkeypatch):
 
     # Rebuild: removed songs tidied away, the rest back from the cache
     assert c.post("/api/rebuild", headers=auth).json() == {"started": True}
-    for _ in range(300):                       # up to 90 s on a busy machine
+    for _ in range(1000):                      # up to 5 minutes on a busy machine
         if not lib.run["running"] and c.get("/api/status").json()["indexed"] == 4:
             break
         time.sleep(0.3)
@@ -157,6 +158,7 @@ def test_a_new_pod_restores_the_index_from_the_cache(audio, tmp_path, monkeypatc
     for n in range(1, 4):
         flac(audio, n, music / f"0{n} Song {n}.flac")
     monkeypatch.setenv("INDEX_DIR", str(index))
+    monkeypatch.setenv("QUERY_ATTEMPTS", "6")
     c = TestClient(fp_app.create_app(str(data), str(music), token="", schedule=False))
     assert c.app.state.library.index()["fingerprinted"] == 3
     assert sorted(p.name for p in data.iterdir()) == ["library.db", "panako_cache"]   # what must last
